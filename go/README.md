@@ -12,6 +12,17 @@ import solosmartpay "github.com/solosmartdigital/solosmartpay-sdk/go"
 
 The module lives in the `go/` folder of the SDK repo, so versions are tagged `go/v1.2.0`, `go/v1.2.1`, and so on.
 
+## Credentials
+
+Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then:
+
+```go
+key, _ := os.ReadFile(os.Getenv("SSP_PRIVATE_KEY_PATH"))
+ssp, err := solosmartpay.NewSigned(os.Getenv("SSP_CLIENT_ID"), os.Getenv("SSP_CLIENT_SECRET"), key, "https://YOUR-SOLOSMARTPAY-DOMAIN/v1")
+```
+
+`New(token, baseURL)` still works for stores that hold a static `ssp_` token.
+
 ## Create, wait, show
 
 ```go

@@ -3,7 +3,7 @@
  * Plugin Name:       Solosmartpay for WooCommerce
  * Plugin URI:        https://github.com/solosmartdigital/solosmartpay-sdk/tree/main/wordpress
  * Description:       Terima QRIS, Virtual Account, e-wallet, dan gerai retail lewat Solosmartpay di WooCommerce.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Requires Plugins:  woocommerce
@@ -17,7 +17,7 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
-define('SSP_WC_VERSION', '1.0.0');
+define('SSP_WC_VERSION', '1.1.0');
 define('SSP_WC_FILE', __FILE__);
 define('SSP_WC_DIR', plugin_dir_path(__FILE__));
 define('SSP_WC_URL', plugin_dir_url(__FILE__));

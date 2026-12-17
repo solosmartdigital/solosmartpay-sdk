@@ -4,14 +4,26 @@ JavaScript client for the Solosmartpay API: QRIS, bank VA, e-wallet. No dependen
 
 | Entry | Where it runs | What it does |
 |---|---|---|
-| `@solosmartpay/node` | Node 18+, Bun, Deno | API client and webhook verification. Needs your `ssp_` token. |
+| `@solosmartpay/node` | Node 18+, Bun, Deno | API client and webhook verification. Needs your API credential. |
 | `@solosmartpay/node/browser` | Browser (Vite, webpack, plain ES modules) | Opens the popup checkout. No secrets. |
 
-> Your `ssp_` token and webhook secret stay on the server. The browser only ever receives `embed_url`.
+> Your client secret, private key and webhook secret stay on the server. The browser only ever receives `embed_url`.
 
 ```bash
 npm install @solosmartpay/node
 ```
+
+## Credentials
+
+Create the key pair on your server, then a credential in the dashboard:
+
+```bash
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out private_key.pem
+openssl pkey -in private_key.pem -pubout -out public_key.pem
+```
+
+The SDK exchanges the credential for a 15 minute access token and signs every request. Stores that still hold a static `ssp_` token can keep using `new Solosmartpay({ token, baseUrl })`.
 
 ## Pay flow in 3 steps
 
@@ -22,9 +34,16 @@ npm install @solosmartpay/node
 ### 1. Server
 
 ```js
+import { readFileSync } from 'node:fs';
 import { Solosmartpay } from '@solosmartpay/node';
 
-const ssp = new Solosmartpay({ token: process.env.SOLOSMARTPAY_TOKEN, baseUrl: 'https://YOUR-DOMAIN/v1' });
+// Dashboard > Integrasi API: upload your RSA public key and allow this server's outgoing IP.
+const ssp = new Solosmartpay({
+  clientId: process.env.SSP_CLIENT_ID,
+  clientSecret: process.env.SSP_CLIENT_SECRET,
+  privateKey: readFileSync(process.env.SSP_PRIVATE_KEY_PATH, 'utf8'),
+  baseUrl: 'https://YOUR-DOMAIN/v1',
+});
 
 let qris = await ssp.qris.create({ amount: 50000, reference: 'ORDER-123', idempotencyKey: 'order-123-create' });
 qris = await ssp.qris.waitUntilReady(qris);   // polls until the checkout is available

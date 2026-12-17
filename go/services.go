@@ -169,6 +169,11 @@ type SandboxService struct{ c *Client }
 // Simulate ends a pending sandbox payment as ResultPaid, ResultFailed or ResultExpired and returns the finished
 // invoice. It fails with a 409 when the payment already finished, and always fails for a live token.
 func (s *SandboxService) Simulate(ctx context.Context, id, result string) (*Invoice, error) {
+	if s.c.cred != nil {
+		if _, err := s.c.accessToken(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if !s.c.IsSandbox() {
 		return nil, &Error{Message: "simulasi hanya bisa dengan token sandbox (ssp_test_…)"}
 	}

@@ -6,6 +6,21 @@ Python ≥ 3.8, standard library only. Server-side use only: never expose your `
 pip install solosmartpay
 ```
 
+## Credentials
+
+Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then install `pip install "solosmartpay[signed]"` (adds `cryptography`):
+
+```python
+ssp = Solosmartpay(
+    base_url="https://YOUR-SOLOSMARTPAY-DOMAIN/v1",
+    client_id=os.environ["SSP_CLIENT_ID"],
+    client_secret=os.environ["SSP_CLIENT_SECRET"],
+    private_key=open(os.environ["SSP_PRIVATE_KEY_PATH"]).read(),
+)
+```
+
+A static `ssp_` token (`Solosmartpay(token=…, base_url=…)`) still works for older stores.
+
 ## Create, wait, show
 
 ```python

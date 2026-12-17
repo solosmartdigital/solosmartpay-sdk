@@ -11,11 +11,23 @@ class SSP_WC_Api
 {
     private $base_url;
     private $token;
+    private $client_id;
+    private $client_secret;
+    private $private_key;
 
-    public function __construct($base_url, $token)
+    /** A signed credential (client id, secret, RSA private key) wins over the legacy static token. */
+    public function __construct($base_url, $token, $client_id = '', $client_secret = '', $private_key = '')
     {
         $this->base_url = self::normalize_base_url($base_url);
         $this->token = (string) $token;
+        $this->client_id = (string) $client_id;
+        $this->client_secret = (string) $client_secret;
+        $this->private_key = (string) $private_key;
+    }
+
+    private function is_signed()
+    {
+        return $this->client_id !== '' && $this->client_secret !== '' && $this->private_key !== '';
     }
 
     /** "https://host" and "https://host/v1/" both become "https://host/v1". */
@@ -45,7 +57,7 @@ class SSP_WC_Api
 
     public function is_usable()
     {
-        return $this->token !== '' && self::is_secure_url($this->base_url);
+        return ($this->is_signed() || $this->token !== '') && self::is_secure_url($this->base_url);
     }
 
     /** A checkout URL we send the customer to must live on the same host as the API. */
@@ -97,7 +109,6 @@ class SSP_WC_Api
     {
         $headers = array(
             'Accept' => 'application/json',
-            'X-API-Token' => $this->token,
             'User-Agent' => 'solosmartpay-woocommerce/' . SSP_WC_VERSION,
         );
         // No redirects: the token header must never follow a redirect to another host.
@@ -111,15 +122,40 @@ class SSP_WC_Api
         }
 
         if (! $this->is_usable()) {
-            return new WP_Error('ssp_not_configured', 'Solosmartpay belum dikonfigurasi dengan benar (token kosong atau base URL bukan HTTPS).');
+            return new WP_Error('ssp_not_configured', 'Solosmartpay belum dikonfigurasi dengan benar (kredensial kosong atau base URL bukan HTTPS).');
         }
 
-        $response = wp_remote_request($this->base_url . $path, $args);
-        if (is_wp_error($response)) {
-            return $response;
+        $url = $this->base_url . $path;
+        if (! $this->is_signed()) {
+            $args['headers']['X-API-Token'] = $this->token;
         }
 
-        $status = (int) wp_remote_retrieve_response_code($response);
+        // Second round only after a 401 on a cached token: nothing was done, so fetch a new one.
+        for ($round = 1; ; $round++) {
+            if ($this->is_signed()) {
+                $access = $this->access_token();
+                if (is_wp_error($access)) {
+                    return $access;
+                }
+                $signature = $this->signature($method, $url, isset($args['body']) ? $args['body'] : '', $access);
+                if (is_wp_error($signature)) {
+                    return $signature;
+                }
+                $args['headers'] = array_merge($args['headers'], $signature, array('Authorization' => 'Bearer ' . $access));
+            }
+
+            $response = wp_remote_request($url, $args);
+            if (is_wp_error($response)) {
+                return $response;
+            }
+
+            $status = (int) wp_remote_retrieve_response_code($response);
+            if ($status !== 401 || ! $this->is_signed() || $round > 1) {
+                break;
+            }
+            delete_transient($this->transient());
+        }
+
         $json = json_decode(wp_remote_retrieve_body($response), true);
 
         if ($status < 200 || $status >= 300 || ! is_array($json)) {
@@ -136,5 +172,61 @@ class SSP_WC_Api
         }
 
         return $json;
+    }
+
+    private function transient()
+    {
+        return 'ssp_wc_access_' . md5($this->base_url . '|' . $this->client_id . '|' . $this->client_secret);
+    }
+
+    /** The 15 minute token is shared between page requests: the endpoint allows 20 calls a minute per IP. */
+    private function access_token()
+    {
+        $cached = get_transient($this->transient());
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+
+        $url = $this->base_url . '/access-token';
+        $body = wp_json_encode(array('grant_type' => 'client_credentials', 'client_id' => $this->client_id, 'client_secret' => $this->client_secret));
+        $signature = $this->signature('POST', $url, $body, '');
+        if (is_wp_error($signature)) {
+            return $signature;
+        }
+        $response = wp_remote_request($url, array(
+            'method' => 'POST',
+            'timeout' => 20,
+            'redirection' => 0,
+            'sslverify' => true,
+            'body' => $body,
+            'headers' => array_merge(array('Accept' => 'application/json', 'Content-Type' => 'application/json', 'User-Agent' => 'solosmartpay-woocommerce/' . SSP_WC_VERSION), $signature),
+        ));
+        if (is_wp_error($response)) {
+            return $response;
+        }
+        $status = (int) wp_remote_retrieve_response_code($response);
+        $json = json_decode(wp_remote_retrieve_body($response), true);
+        if ($status < 200 || $status >= 300 || empty($json['access_token'])) {
+            return new WP_Error('ssp_http_' . $status, isset($json['message']) ? $json['message'] : 'HTTP ' . $status, array('status' => $status, 'errors' => array()));
+        }
+        set_transient($this->transient(), (string) $json['access_token'], max(1, (int) (isset($json['expires_in']) ? $json['expires_in'] : 900) - 30));
+
+        return (string) $json['access_token'];
+    }
+
+    /** RSA-SHA256 over the exact method, path, body and access token that are sent. */
+    private function signature($method, $url, $body, $access)
+    {
+        $parts = wp_parse_url($url);
+        $uri = (isset($parts['path']) ? $parts['path'] : '/') . (isset($parts['query']) ? '?' . $parts['query'] : '');
+        $timestamp = (string) time();
+        $nonce = bin2hex(random_bytes(16));
+        $canonical = implode("\n", array($this->client_id, $method, $uri, hash('sha256', $body), $timestamp, $nonce, hash('sha256', $access)));
+        $key = openssl_pkey_get_private($this->private_key);
+        if (! $key || ! openssl_sign($canonical, $signed, $key, OPENSSL_ALGO_SHA256)) {
+            return new WP_Error('ssp_bad_key', 'Private key RSA tidak bisa dibaca. Tempel ulang isi private_key.pem.');
+        }
+
+        return array('X-Client-ID' => $this->client_id, 'X-Timestamp' => $timestamp, 'X-Nonce' => $nonce, 'X-Signature' => base64_encode($signed));
     }
 }

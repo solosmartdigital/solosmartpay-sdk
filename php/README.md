@@ -6,6 +6,23 @@ PHP ≥ 8.1, no dependencies besides `ext-curl`. Works in plain PHP and Laravel.
 composer require solosmartpay/solosmartpay-php
 ```
 
+## Credentials
+
+Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then:
+
+```php
+$ssp = new Solosmartpay\Client([
+    'client_id' => getenv('SSP_CLIENT_ID'),
+    'client_secret' => getenv('SSP_CLIENT_SECRET'),
+    'private_key' => file_get_contents(getenv('SSP_PRIVATE_KEY_PATH')),
+    // Optional but recommended: share the 15 minute token between requests (20 token calls a minute per IP).
+    'load' => fn () => Cache::get('ssp-token'),
+    'save' => fn (array $token, int $ttl) => Cache::put('ssp-token', $token, $ttl),
+], 'https://YOUR-SOLOSMARTPAY-DOMAIN/v1');
+```
+
+A string token (`new Client('ssp_…', $baseUrl)`) still works for older stores.
+
 ## Create, wait, show
 
 ```php

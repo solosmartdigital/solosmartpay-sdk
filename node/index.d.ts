@@ -191,7 +191,10 @@ export declare class PaymentMethodsResource {
 }
 
 export declare class Solosmartpay {
-  constructor(options: { token: string; baseUrl: string; timeoutMs?: number; maxRetries?: number });
+  /** Signed credential (clientId, clientSecret, privateKey), or the static token of an older store. */
+  constructor(options: ({ token: string } | { clientId: string; clientSecret: string; privateKey: string }) & { baseUrl: string; timeoutMs?: number; maxRetries?: number });
+  /** For a signed credential this makes the first token call, then tells whether it is a sandbox one. */
+  sandboxMode(): Promise<boolean>;
   readonly qris: QrisResource;
   readonly payments: PaymentsResource;
   readonly methods: PaymentMethodsResource;

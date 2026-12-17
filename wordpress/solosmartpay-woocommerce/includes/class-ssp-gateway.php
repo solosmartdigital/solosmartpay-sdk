@@ -64,7 +64,7 @@ class SSP_WC_Gateway extends WC_Payment_Gateway
             'api_section' => array(
                 'title' => __('Koneksi API', 'solosmartpay-woocommerce'),
                 'type' => 'title',
-                'description' => __('Ambil token dan webhook secret dari Developer Hub Solosmartpay.', 'solosmartpay-woocommerce'),
+                'description' => __('Buat kredensial di dashboard Solosmartpay → Integrasi API (unggah public key RSA, izinkan IP server ini, scope payments:write dan read), lalu salin webhook secret.', 'solosmartpay-woocommerce'),
             ),
             'base_url' => array(
                 'title' => __('Base URL API', 'solosmartpay-woocommerce'),
@@ -73,10 +73,24 @@ class SSP_WC_Gateway extends WC_Payment_Gateway
                 'description' => __('Contoh: https://solosmartpay.com/v1', 'solosmartpay-woocommerce'),
                 'desc_tip' => true,
             ),
-            'api_token' => array(
-                'title' => __('API Token', 'solosmartpay-woocommerce'),
+            'client_id' => array(
+                'title' => __('Client ID', 'solosmartpay-woocommerce'),
+                'type' => 'text',
+                'default' => '',
+            ),
+            'client_secret' => array(
+                'title' => __('Client Secret', 'solosmartpay-woocommerce'),
                 'type' => 'ssp_secret',
-                'description' => __('Token ssp_… dengan scope payments:write dan read. Isi whitelist IP server ini pada token.', 'solosmartpay-woocommerce'),
+            ),
+            'private_key' => array(
+                'title' => __('Private key RSA', 'solosmartpay-woocommerce'),
+                'type' => 'ssp_key',
+                'description' => __('Isi file private_key.pem pasangan public key yang diunggah di dashboard.', 'solosmartpay-woocommerce'),
+            ),
+            'api_token' => array(
+                'title' => __('API Token lama', 'solosmartpay-woocommerce'),
+                'type' => 'ssp_secret',
+                'description' => __('Hanya untuk toko yang sudah memakai token ssp_…. Kosongkan bila memakai Client ID di atas.', 'solosmartpay-woocommerce'),
             ),
             'webhook_secret' => array(
                 'title' => __('Webhook Secret', 'solosmartpay-woocommerce'),
@@ -126,6 +140,38 @@ class SSP_WC_Gateway extends WC_Payment_Gateway
         return ob_get_clean();
     }
 
+    /** Like the secret inputs, but multi-line: a PEM key needs its line breaks. */
+    public function generate_ssp_key_html($key, $data)
+    {
+        $field_key = $this->get_field_key($key);
+        $data = wp_parse_args($data, array('title' => '', 'description' => '', 'desc_tip' => false));
+        $placeholder = $this->get_option($key) !== '' ? __('•••••••• tersimpan (kosongkan jika tidak diubah)', 'solosmartpay-woocommerce') : '-----BEGIN PRIVATE KEY-----';
+
+        ob_start();
+        ?>
+        <tr valign="top">
+            <th scope="row" class="titledesc"><label for="<?php echo esc_attr($field_key); ?>"><?php echo wp_kses_post($data['title']); ?></label></th>
+            <td class="forminp">
+                <fieldset>
+                    <legend class="screen-reader-text"><span><?php echo wp_kses_post($data['title']); ?></span></legend>
+                    <textarea class="input-text wide-input" rows="6" name="<?php echo esc_attr($field_key); ?>" id="<?php echo esc_attr($field_key); ?>" autocomplete="off" spellcheck="false"
+                        placeholder="<?php echo esc_attr($placeholder); ?>"></textarea>
+                    <?php echo wp_kses_post($this->get_description_html($data)); ?>
+                </fieldset>
+            </td>
+        </tr>
+        <?php
+
+        return ob_get_clean();
+    }
+
+    public function validate_ssp_key_field($key, $value)
+    {
+        $value = is_null($value) ? '' : trim(str_replace("\r", '', stripslashes((string) $value)));
+
+        return $value === '' ? (string) $this->get_option($key) : $value;
+    }
+
     /** Blank keeps the stored secret; otherwise only token-safe characters are kept. */
     public function validate_ssp_secret_field($key, $value)
     {
@@ -158,13 +204,19 @@ class SSP_WC_Gateway extends WC_Payment_Gateway
         }
 
         return get_woocommerce_currency() === 'IDR'
-            && $this->get_option('api_token') !== ''
+            && $this->api()->is_usable()
             && $this->get_option('webhook_secret') !== '';
     }
 
     private function api()
     {
-        return new SSP_WC_Api($this->get_option('base_url', self::DEFAULT_BASE_URL), $this->get_option('api_token'));
+        return new SSP_WC_Api(
+            $this->get_option('base_url', self::DEFAULT_BASE_URL),
+            $this->get_option('api_token'),
+            $this->get_option('client_id'),
+            $this->get_option('client_secret'),
+            $this->get_option('private_key')
+        );
     }
 
     /** Text from the API is only ever shown as plain text. */

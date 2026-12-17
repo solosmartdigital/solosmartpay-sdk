@@ -4,7 +4,7 @@ Tags: woocommerce, payment gateway, qris, virtual account, indonesia
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: MIT
 
 Accept QRIS, Virtual Account, e-wallet, and retail payments in WooCommerce through Solosmartpay.
@@ -16,7 +16,7 @@ Customers pay on the Solosmartpay payment page and choose QRIS, bank Virtual Acc
 == Installation ==
 
 1. Upload the plugin and activate it.
-2. WooCommerce → Settings → Payments → Solosmartpay: enter the API token and webhook secret from the Solosmartpay Developer Hub.
+2. WooCommerce → Settings → Payments → Solosmartpay: enter the Client ID, Client Secret, RSA private key (Solosmartpay dashboard → Integrasi API) and webhook secret.
 3. Register the webhook URL shown on the settings page in the Developer Hub.
 
 == Changelog ==

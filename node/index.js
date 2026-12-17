@@ -1,8 +1,8 @@
 // Solosmartpay API client for Node.js 18+ (also Bun / Deno / server runtimes with fetch + node:crypto).
-// Server-side only: never expose your ssp_ token in browser or mobile code.
-import { createHmac, timingSafeEqual } from 'node:crypto';
+// Server-side only: never expose your token, client secret or private key in browser or mobile code.
+import { createHash, createHmac, randomBytes, sign as rsaSign, timingSafeEqual } from 'node:crypto';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 
 export class SolosmartpayError extends Error {
   constructor(message, status = 0, errors = {}) {
@@ -14,16 +14,23 @@ export class SolosmartpayError extends Error {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
 export class Solosmartpay {
   /**
-   * @param {{ token: string, baseUrl: string, timeoutMs?: number, maxRetries?: number }} options
+   * Signed credential (Dashboard > Integrasi API): `clientId`, `clientSecret`, `privateKey` (RSA PEM).
+   * Older stores can keep passing their static `token` instead.
+   * @param {{ token?: string, clientId?: string, clientSecret?: string, privateKey?: string, baseUrl: string, timeoutMs?: number, maxRetries?: number }} options
    */
-  constructor({ token, baseUrl, timeoutMs = 20000, maxRetries = 2 }) {
-    if (!token || !token.startsWith('ssp_')) throw new Error('Token Solosmartpay harus diawali "ssp_".');
+  constructor({ token, clientId, clientSecret, privateKey, baseUrl, timeoutMs = 20000, maxRetries = 2 }) {
+    const signed = Boolean(clientId || clientSecret || privateKey);
+    if (signed && !(clientId && clientSecret && privateKey)) throw new Error('clientId, clientSecret, dan privateKey wajib diisi bersama.');
+    if (!signed && (!token || !token.startsWith('ssp_'))) throw new Error('Isi clientId, clientSecret, dan privateKey (atau token lama berawalan "ssp_").');
     if (!baseUrl) throw new Error('baseUrl wajib diisi, contoh https://your-domain/v1');
-    if (typeof window !== 'undefined') console.warn('[solosmartpay] Jangan pakai SDK ini di browser: token akan bocor.');
-    this.token = token;
+    if (typeof window !== 'undefined') console.warn('[solosmartpay] Jangan pakai SDK ini di browser: kredensial akan bocor.');
+    this.token = signed ? null : token;
+    this.credential = signed ? { clientId, clientSecret, privateKey } : null;
+    this.access = null;
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.timeoutMs = timeoutMs;
     this.maxRetries = maxRetries;
@@ -33,9 +40,55 @@ export class Solosmartpay {
     this.sandbox = new SandboxResource(this);
   }
 
-  /** True for a sandbox token (ssp_test_…): its payments are test payments and never move money. */
+  /**
+   * True for a sandbox credential: its payments are test payments and never move money. A signed credential only
+   * knows this after its first call; use `await sandboxMode()` before that.
+   */
   get isSandbox() {
-    return this.token.startsWith('ssp_test_');
+    return this.credential ? this.access?.sandbox === true : this.token.startsWith('ssp_test_');
+  }
+
+  async sandboxMode() {
+    if (this.credential) await this.accessToken();
+    return this.isSandbox;
+  }
+
+  /** RSA-SHA256 over the exact method, path, body and access token that are sent. @internal */
+  signature(method, url, payload = '', access = '') {
+    const { pathname, search } = new URL(url);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const nonce = randomBytes(16).toString('hex');
+    const canonical = [this.credential.clientId, method, pathname + search, sha256(payload), timestamp, nonce, sha256(access)].join('\n');
+    return {
+      'X-Client-ID': this.credential.clientId,
+      'X-Timestamp': timestamp,
+      'X-Nonce': nonce,
+      'X-Signature': rsaSign('sha256', Buffer.from(canonical), this.credential.privateKey).toString('base64'),
+    };
+  }
+
+  /** The short-lived access token, renewed 30 seconds before it ends. @internal */
+  async accessToken() {
+    if (this.access && Date.now() < this.access.until) return this.access.token;
+    const url = `${this.baseUrl}/access-token`;
+    const { clientId, clientSecret } = this.credential;
+    const payload = JSON.stringify({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret });
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        body: payload,
+        redirect: 'error',
+        signal: AbortSignal.timeout(this.timeoutMs),
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': `solosmartpay-node/${VERSION}`, ...this.signature('POST', url, payload) },
+      });
+    } catch (err) {
+      throw new SolosmartpayError(`Tidak bisa terhubung ke Solosmartpay: ${err.message}`);
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.access_token) throw new SolosmartpayError(json.message || `HTTP ${res.status}`, res.status, json.errors || {});
+    this.access = { token: json.access_token, sandbox: json.sandbox === true, until: Date.now() + Math.max(0, (json.expires_in ?? 900) - 30) * 1000 };
+    return this.access.token;
   }
 
   /** Create and queue a QRIS invoice for provisioning. */
@@ -80,17 +133,25 @@ export class Solosmartpay {
     const retryable = method === 'GET' || idempotent;
     const payload = body ? JSON.stringify(Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))) : undefined;
 
+    const url = this.baseUrl + path;
+    let renewed = false;
+
     for (let attempt = 1; ; attempt++) {
+      // Signed per attempt: a nonce is accepted once.
+      const access = this.credential ? await this.accessToken() : null;
+      const auth = access
+        ? { Authorization: `Bearer ${access}`, ...this.signature(method, url, payload, access) }
+        : { 'X-API-Token': this.token };
       let res;
       try {
-        res = await fetch(this.baseUrl + path, {
+        res = await fetch(url, {
           method,
           body: payload,
           signal: AbortSignal.timeout(this.timeoutMs),
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            'X-API-Token': this.token,
+            ...auth,
             ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
             'User-Agent': `solosmartpay-node/${VERSION}`,
           },
@@ -102,6 +163,14 @@ export class Solosmartpay {
 
       if ((res.status === 429 || res.status >= 500) && retryable && attempt <= this.maxRetries) {
         await sleep(250 * 2 ** (attempt - 1));
+        continue;
+      }
+
+      // A 401 means nothing was done: the server may have dropped the token early, so fetch a new one once.
+      if (res.status === 401 && access && !renewed) {
+        renewed = true;
+        this.access = null;
+        attempt--;
         continue;
       }
 
@@ -284,7 +353,7 @@ export class SandboxResource {
 
   /** Decide how a pending sandbox payment ends. Rejects with 409 when it already finished. */
   async simulate(invoiceOrId, result) {
-    if (!this.client.isSandbox) throw new SolosmartpayError('Simulasi hanya bisa dengan token sandbox (ssp_test_…).');
+    if (!(await this.client.sandboxMode())) throw new SolosmartpayError('Simulasi hanya bisa dengan token sandbox (ssp_test_…).');
     if (!SandboxResource.RESULTS.includes(result)) throw new Error(`Hasil simulasi harus salah satu dari: ${SandboxResource.RESULTS.join(', ')}.`);
     const id = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId.id;
     return new Invoice(await this.client.request('POST', `/sandbox/payments/${encodeURIComponent(id)}/simulate`, { result }));

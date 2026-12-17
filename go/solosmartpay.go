@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const Version = "1.3.0"
+const Version = "1.4.0"
 
 // Error is returned for any non-2xx response or transport failure.
 type Error struct {
@@ -42,6 +42,7 @@ func (e *Error) Error() string {
 // Money is integer Rupiah. The flat helpers (CreateQris, GetQris, ...) remain available.
 type Client struct {
 	token      string
+	cred       *signedCredential
 	baseURL    string
 	httpClient *http.Client
 	maxRetries int
@@ -56,23 +57,41 @@ type Client struct {
 	Sandbox *SandboxService
 }
 
-// IsSandbox reports whether this client holds a sandbox token: its payments are test payments and never move money.
-func (c *Client) IsSandbox() bool { return strings.HasPrefix(c.token, "ssp_test_") }
+// IsSandbox reports whether this client holds a sandbox credential: its payments are test payments and never move
+// money. A signed credential (NewSigned) only knows this after its first call.
+func (c *Client) IsSandbox() bool {
+	if c.cred != nil {
+		c.cred.mu.Lock()
+		defer c.cred.mu.Unlock()
+		return c.cred.sandbox
+	}
+	return strings.HasPrefix(c.token, "ssp_test_")
+}
 
 type Option func(*Client)
 
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.httpClient = h } }
 func WithMaxRetries(n int) Option          { return func(c *Client) { c.maxRetries = n } }
 
-// New creates a client. baseURL looks like "https://your-domain/v1".
+// New creates a client with the static token of an older store; new stores use NewSigned.
+// baseURL looks like "https://your-domain/v1".
 func New(token, baseURL string, opts ...Option) (*Client, error) {
 	if !strings.HasPrefix(token, "ssp_") {
 		return nil, errors.New(`solosmartpay: token harus diawali "ssp_"`)
 	}
+	c, err := newClient(baseURL, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.token = token
+	return c, nil
+}
+
+func newClient(baseURL string, opts []Option) (*Client, error) {
 	if baseURL == "" {
 		return nil, errors.New("solosmartpay: baseURL wajib diisi")
 	}
-	c := &Client{token: token, baseURL: strings.TrimRight(baseURL, "/"), httpClient: &http.Client{Timeout: 20 * time.Second}, maxRetries: 2}
+	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), httpClient: &http.Client{Timeout: 20 * time.Second}, maxRetries: 2}
 	for _, o := range opts {
 		o(c)
 	}
@@ -150,6 +169,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 		}
 	}
 
+	renewed := false
 	for attempt := 1; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(payload))
 		if err != nil {
@@ -157,7 +177,18 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-API-Token", c.token)
+		access := ""
+		if c.cred == nil {
+			req.Header.Set("X-API-Token", c.token)
+		} else {
+			if access, err = c.accessToken(ctx); err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+access)
+			if err := c.cred.sign(req, payload, access); err != nil {
+				return err
+			}
+		}
 		if idempotencyKey != "" {
 			req.Header.Set("Idempotency-Key", idempotencyKey)
 		}
@@ -174,6 +205,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 10<<20))
 		res.Body.Close()
 
+		// A 401 means nothing was done: the server may have dropped the token early, so fetch a new one once.
+		if res.StatusCode == 401 && access != "" && !renewed {
+			renewed = true
+			c.cred.forget()
+			attempt--
+			continue
+		}
 		if (res.StatusCode == 429 || res.StatusCode >= 500) && retryable && attempt <= c.maxRetries {
 			time.Sleep(backoff(attempt))
 			continue

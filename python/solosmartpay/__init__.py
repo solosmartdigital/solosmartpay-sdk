@@ -13,9 +13,11 @@ The flat helpers (create_qris(), get_qris(), ...) still return raw dicts.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import secrets
 import time
 import urllib.error
 import urllib.parse
@@ -28,7 +30,7 @@ __all__ = [
     "Solosmartpay", "SolosmartpayError", "Invoice", "Qris", "Payment", "PaymentMethod", "WebhookEvent",
     "verify_webhook", "parse_webhook", "VERSION",
 ]
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # transport(method, url, headers, body) -> (status, response_bytes); raise OSError for network failures.
 Transport = Callable[[str, str, Dict[str, str], Optional[bytes]], Tuple[int, bytes]]
@@ -344,16 +346,30 @@ class PaymentMethodsResource:
         return next((m for m in self.all() if m.code.lower() == code.lower()), None)
 
 
+def _load_key(pem: str):
+    try:
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    except ImportError:
+        raise ImportError('Kredensial bertanda tangan butuh paket "cryptography": pip install "solosmartpay[signed]"') from None
+    return load_pem_private_key(pem.encode() if isinstance(pem, str) else pem, password=None)
+
+
 class Solosmartpay:
     """
     >>> ssp = Solosmartpay(token=os.environ["SOLOSMARTPAY_TOKEN"], base_url="https://your-domain/v1")
     >>> qris = ssp.qris.create(50000, idempotency_key="order-123-create", reference="ORDER-123")
     """
 
-    def __init__(self, token: str, base_url: str, timeout: float = 20, max_retries: int = 2,
-                 transport: Optional[Transport] = None):
-        if not token or not token.startswith("ssp_"):
-            raise ValueError('Token Solosmartpay harus diawali "ssp_".')
+    def __init__(self, token: Optional[str] = None, base_url: str = "", timeout: float = 20, max_retries: int = 2,
+                 transport: Optional[Transport] = None, client_id: Optional[str] = None,
+                 client_secret: Optional[str] = None, private_key: Optional[str] = None):
+        signed = bool(client_id or client_secret or private_key)
+        if signed and not (client_id and client_secret and private_key):
+            raise ValueError("client_id, client_secret, dan private_key wajib diisi bersama.")
+        if not signed and (not token or not token.startswith("ssp_")):
+            raise ValueError('Isi client_id, client_secret, dan private_key (atau token lama berawalan "ssp_").')
+        self._credential = (client_id, client_secret, _load_key(private_key)) if signed else None
+        self._access: Optional[Tuple[str, bool, float]] = None
         if not base_url:
             raise ValueError("base_url wajib diisi, contoh https://your-domain/v1")
         self.token = token
@@ -368,8 +384,50 @@ class Solosmartpay:
 
     @property
     def is_sandbox(self) -> bool:
-        """True for a sandbox token (ssp_test_…): its payments are test payments and never move money."""
-        return self.token.startswith("ssp_test_")
+        """True for a sandbox credential: its payments are test payments and never move money."""
+        if self._credential is None:
+            return self.token.startswith("ssp_test_")
+        self._access_token()
+        return self._access[1]
+
+    def _sign(self, method: str, url: str, data: Optional[bytes], access: str) -> Dict[str, str]:
+        """RSA-SHA256 over the exact method, path, body and access token that are sent."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        client_id, _, key = self._credential
+        parts = urllib.parse.urlsplit(url)
+        uri = parts.path + ("?" + parts.query if parts.query else "")
+        timestamp = str(int(time.time()))
+        nonce = secrets.token_hex(16)
+        canonical = "\n".join([client_id, method, uri, hashlib.sha256(data or b"").hexdigest(), timestamp, nonce,
+                               hashlib.sha256(access.encode()).hexdigest()])
+        signature = key.sign(canonical.encode(), padding.PKCS1v15(), hashes.SHA256())
+        return {"X-Client-ID": client_id, "X-Timestamp": timestamp, "X-Nonce": nonce,
+                "X-Signature": base64.b64encode(signature).decode()}
+
+    def _access_token(self) -> str:
+        """The short-lived access token, renewed 30 seconds before it ends."""
+        if self._access and time.time() < self._access[2]:
+            return self._access[0]
+        client_id, client_secret, _ = self._credential
+        url = self.base_url + "/access-token"
+        data = json.dumps({"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}).encode()
+        headers = {"Accept": "application/json", "Content-Type": "application/json",
+                   "User-Agent": "solosmartpay-python/" + VERSION, **self._sign("POST", url, data, "")}
+        try:
+            status, raw = self._send("POST", url, headers, data)
+        except OSError as e:
+            raise SolosmartpayError("Tidak bisa terhubung ke Solosmartpay: %s" % e) from None
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            payload = {}
+        if not 200 <= status < 300 or not payload.get("access_token"):
+            raise SolosmartpayError(payload.get("message") or "HTTP %s" % status, status, payload.get("errors") or {})
+        ttl = max(0, int(payload.get("expires_in", 900)) - 30)
+        self._access = (payload["access_token"], payload.get("sandbox") is True, time.time() + ttl)
+        return self._access[0]
 
     # Flat helpers: return raw API dicts.
 
@@ -428,21 +486,32 @@ class Solosmartpay:
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "X-API-Token": self.token,
             **({"Idempotency-Key": idempotency_key} if idempotency_key else {}),
             "User-Agent": "solosmartpay-python/" + VERSION,
         }
 
+        url = self.base_url + path
         attempt = 0
+        renewed = False
         while True:
             attempt += 1
+            # Signed per attempt: a nonce is accepted once.
+            access = None if self._credential is None else self._access_token()
+            auth = {"X-API-Token": self.token} if access is None else {
+                "Authorization": "Bearer " + access, **self._sign(method, url, data, access)}
             try:
-                status, raw = self._send(method, self.base_url + path, headers, data)
+                status, raw = self._send(method, url, {**headers, **auth}, data)
             except OSError as e:
                 if retryable and attempt <= self.max_retries:
                     time.sleep(0.25 * 2 ** (attempt - 1))
                     continue
                 raise SolosmartpayError("Tidak bisa terhubung ke Solosmartpay: %s" % e) from None
+
+            if status == 401 and access is not None and not renewed:
+                renewed = True
+                self._access = None
+                attempt -= 1
+                continue
 
             if (status == 429 or status >= 500) and retryable and attempt <= self.max_retries:
                 time.sleep(0.25 * 2 ** (attempt - 1))

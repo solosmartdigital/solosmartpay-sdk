@@ -18,6 +18,17 @@ use Solosmartpay\Resources\Sandbox;
  *   $bill = $ssp->payments->create(150000, 'BR', 'order-124-create');     // Models\Payment
  *   $methods = $ssp->methods->all();                                      // Models\PaymentMethod[]
  *
+ * Signed credential (Dashboard > Integrasi API), the way new stores connect:
+ *
+ *   $ssp = new Solosmartpay\Client([
+ *       'client_id' => getenv('SSP_CLIENT_ID'),
+ *       'client_secret' => getenv('SSP_CLIENT_SECRET'),
+ *       'private_key' => file_get_contents(getenv('SSP_PRIVATE_KEY_PATH')),
+ *       // share the 15 minute token between PHP requests (the token endpoint allows 20 calls a minute per IP):
+ *       'load' => fn () => $cache->get('ssp'),
+ *       'save' => fn (array $token, int $ttl) => $cache->set('ssp', $token, $ttl),
+ *   ], 'https://your-solosmartpay-domain/v1');
+ *
  * Testing: a token starting with ssp_test_ is a sandbox token. It creates test payments only (no money, no KYC) and
  * `$ssp->sandbox->pay($qris)` decides how one ends. `$ssp->isSandbox()` tells which kind of token this client holds.
  *
@@ -26,7 +37,7 @@ use Solosmartpay\Resources\Sandbox;
  */
 class Client
 {
-    public const VERSION = '1.3.0';
+    public const VERSION = '1.4.0';
 
     public readonly Qris $qris;
 
@@ -38,6 +49,14 @@ class Client
 
     private string $baseUrl;
 
+    private string $token = '';
+
+    /** @var array<string, mixed>|null client_id, client_secret, private_key, optional load/save */
+    private ?array $credential = null;
+
+    /** @var array{token: string, sandbox: bool, until: int}|null */
+    private ?array $access = null;
+
     /** @var (callable(string, string, array<int, string>, ?string): array{0: int, 1: string|false, 2: string})|null */
     private $transport;
 
@@ -46,14 +65,23 @@ class Client
      *        Replace the HTTP layer (tests, custom HTTP client). Return [status, body, error]. Default: cURL.
      */
     public function __construct(
-        private string $token,
+        string|array $token,
         string $baseUrl,
         private int $timeout = 20,
         private int $maxRetries = 2,
         ?callable $transport = null,
     ) {
-        if (! str_starts_with($token, 'ssp_')) {
-            throw new \InvalidArgumentException('Token Solosmartpay harus diawali "ssp_".');
+        if (is_array($token)) {
+            foreach (['client_id', 'client_secret', 'private_key'] as $key) {
+                if (empty($token[$key])) {
+                    throw new \InvalidArgumentException('client_id, client_secret, dan private_key wajib diisi.');
+                }
+            }
+            $this->credential = $token;
+        } elseif (str_starts_with($token, 'ssp_')) {
+            $this->token = $token;
+        } else {
+            throw new \InvalidArgumentException('Isi array kredensial (client_id, client_secret, private_key) atau token lama berawalan "ssp_".');
         }
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
@@ -63,10 +91,15 @@ class Client
         $this->sandbox = new Sandbox($this);
     }
 
-    /** True for a sandbox token (ssp_test_…): its payments are test payments and never move money. */
+    /** True for a sandbox credential: its payments are test payments and never move money. */
     public function isSandbox(): bool
     {
-        return str_starts_with($this->token, 'ssp_test_');
+        if ($this->credential === null) {
+            return str_starts_with($this->token, 'ssp_test_');
+        }
+        $this->accessToken();
+
+        return $this->access['sandbox'];
     }
 
     /** Create and queue a QRIS invoice for provisioning. */
@@ -123,16 +156,31 @@ class Client
         $headers = [
             'Accept: application/json',
             'Content-Type: application/json',
-            'X-API-Token: '.$this->token,
             ...($idempotencyKey ? ['Idempotency-Key: '.$idempotencyKey] : []),
             'User-Agent: solosmartpay-php/'.self::VERSION,
         ];
         $payload = $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR);
+        $url = $this->baseUrl.$path;
         $attempt = 0;
+        $renewed = false;
 
         while (true) {
             $attempt++;
-            [$status, $raw, $error] = $this->send($method, $this->baseUrl.$path, $headers, $payload);
+            // Signed per attempt: a nonce is accepted once.
+            $access = $this->credential === null ? null : $this->accessToken();
+            $auth = $access === null
+                ? ['X-API-Token: '.$this->token]
+                : ['Authorization: Bearer '.$access, ...$this->signature($method, $url, $payload ?? '', $access)];
+            [$status, $raw, $error] = $this->send($method, $url, [...$headers, ...$auth], $payload);
+
+            // A 401 means nothing was done: the server may have dropped the token early, so fetch a new one once.
+            if ($status === 401 && $access !== null && ! $renewed) {
+                $renewed = true;
+                $this->access = ['token' => '', 'sandbox' => false, 'until' => 0];
+                $attempt--;
+
+                continue;
+            }
 
             $transient = $raw === false || $status === 429 || $status >= 500;
             if ($transient && $retryable && $attempt <= $this->maxRetries) {
@@ -152,6 +200,55 @@ class Client
 
             return $preserveEnvelope ? $json : ($json['data'] ?? $json);
         }
+    }
+
+    private function accessToken(): string
+    {
+        if ($this->access === null && isset($this->credential['load'])) {
+            $this->access = ($this->credential['load'])() ?: null;
+        }
+        if ($this->access !== null && time() < $this->access['until']) {
+            return $this->access['token'];
+        }
+
+        $url = $this->baseUrl.'/access-token';
+        $payload = json_encode(['grant_type' => 'client_credentials', 'client_id' => $this->credential['client_id'], 'client_secret' => $this->credential['client_secret']], JSON_THROW_ON_ERROR);
+        [$status, $raw, $error] = $this->send('POST', $url, [
+            'Accept: application/json',
+            'Content-Type: application/json',
+            'User-Agent: solosmartpay-php/'.self::VERSION,
+            ...$this->signature('POST', $url, $payload, ''),
+        ], $payload);
+        if ($raw === false) {
+            throw new SolosmartpayException('Tidak bisa terhubung ke Solosmartpay: '.$error);
+        }
+        $json = json_decode($raw, true);
+        if ($status < 200 || $status >= 300 || empty($json['access_token'])) {
+            throw new SolosmartpayException($json['message'] ?? "HTTP {$status}", $status, $json['errors'] ?? []);
+        }
+
+        $ttl = max(0, (int) ($json['expires_in'] ?? 900) - 30);
+        $this->access = ['token' => (string) $json['access_token'], 'sandbox' => ($json['sandbox'] ?? false) === true, 'until' => time() + $ttl];
+        if (isset($this->credential['save'])) {
+            ($this->credential['save'])($this->access, $ttl);
+        }
+
+        return $this->access['token'];
+    }
+
+    /** RSA-SHA256 over the exact method, path, body and access token that are sent. @return list<string> */
+    private function signature(string $method, string $url, string $payload, string $access): array
+    {
+        $parts = parse_url($url);
+        $uri = ($parts['path'] ?? '/').(isset($parts['query']) ? '?'.$parts['query'] : '');
+        $timestamp = (string) time();
+        $nonce = bin2hex(random_bytes(16));
+        $canonical = implode("\n", [$this->credential['client_id'], $method, $uri, hash('sha256', $payload), $timestamp, $nonce, hash('sha256', $access)]);
+        if (! openssl_sign($canonical, $signature, $this->credential['private_key'], OPENSSL_ALGO_SHA256)) {
+            throw new SolosmartpayException('Private key RSA tidak bisa dipakai.');
+        }
+
+        return ['X-Client-ID: '.$this->credential['client_id'], 'X-Timestamp: '.$timestamp, 'X-Nonce: '.$nonce, 'X-Signature: '.base64_encode($signature)];
     }
 
     /** @return array{0: int, 1: string|false, 2: string} */
