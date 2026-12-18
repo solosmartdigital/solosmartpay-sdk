@@ -24,6 +24,7 @@ use Solosmartpay\Resources\Sandbox;
  *       'client_id' => getenv('SSP_CLIENT_ID'),
  *       'client_secret' => getenv('SSP_CLIENT_SECRET'),
  *       'private_key' => file_get_contents(getenv('SSP_PRIVATE_KEY_PATH')),
+ *       'merchant_id' => 4,   // optional: the store's Merchant ID, narrows the credential lookup
  *       // share the 15 minute token between PHP requests (the token endpoint allows 20 calls a minute per IP):
  *       'load' => fn () => $cache->get('ssp'),
  *       'save' => fn (array $token, int $ttl) => $cache->set('ssp', $token, $ttl),
@@ -223,6 +224,8 @@ class Client
             'Accept: application/json',
             'Content-Type: application/json',
             'User-Agent: solosmartpay-php/'.self::VERSION,
+            // Optional: narrows the credential lookup to one store (Merchant ID). It is not signed and not required.
+            ...(empty($this->credential['merchant_id']) ? [] : ['X-Merchant-ID: '.(int) $this->credential['merchant_id']]),
             ...$this->signature('POST', $url, $payload, ''),
         ], $payload);
         if ($raw === false) {

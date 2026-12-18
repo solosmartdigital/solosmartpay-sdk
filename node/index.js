@@ -20,9 +20,9 @@ export class Solosmartpay {
   /**
    * Signed credential (Dashboard > Integrasi API): `clientId`, `clientSecret`, `privateKey` (RSA PEM).
    * Older stores can keep passing their static `token` instead.
-   * @param {{ token?: string, clientId?: string, clientSecret?: string, privateKey?: string, baseUrl: string, timeoutMs?: number, maxRetries?: number }} options
+   * @param {{ token?: string, clientId?: string, clientSecret?: string, privateKey?: string, merchantId?: number | string, baseUrl: string, timeoutMs?: number, maxRetries?: number }} options
    */
-  constructor({ token, clientId, clientSecret, privateKey, baseUrl, timeoutMs = 20000, maxRetries = 2 }) {
+  constructor({ token, clientId, clientSecret, privateKey, merchantId, baseUrl, timeoutMs = 20000, maxRetries = 2 }) {
     const signed = Boolean(clientId || clientSecret || privateKey);
     if (signed && !(clientId && clientSecret && privateKey)) throw new Error('clientId, clientSecret, dan privateKey wajib diisi bersama.');
     if (!signed && (!token || !token.startsWith('ssp_'))) throw new Error('Isi clientId, clientSecret, dan privateKey (atau token lama berawalan "ssp_").');
@@ -35,7 +35,7 @@ export class Solosmartpay {
     }
     if (typeof window !== 'undefined') console.warn('[solosmartpay] Jangan pakai SDK ini di browser: kredensial akan bocor.');
     this.token = signed ? null : token;
-    this.credential = signed ? { clientId, clientSecret, privateKey } : null;
+    this.credential = signed ? { clientId, clientSecret, privateKey, merchantId } : null;
     this.access = null;
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.timeoutMs = timeoutMs;
@@ -86,7 +86,7 @@ export class Solosmartpay {
         body: payload,
         redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': `solosmartpay-node/${VERSION}`, ...this.signature('POST', url, payload) },
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': `solosmartpay-node/${VERSION}`, ...(this.credential.merchantId ? { 'X-Merchant-ID': String(this.credential.merchantId) } : {}), ...this.signature('POST', url, payload) },
       });
     } catch (err) {
       throw new SolosmartpayError(`Tidak bisa terhubung ke Solosmartpay: ${err.message}`);

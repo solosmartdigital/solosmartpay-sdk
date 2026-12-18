@@ -76,4 +76,18 @@ try {
     check('incomplete credential is refused', true);
 }
 
+// Optional Merchant ID: sent only on the token exchange, and only when given
+$seen = [];
+$spy = function (string $method, string $url, array $headers, ?string $body) use (&$seen): array {
+    $seen[] = [$url, in_array('X-Merchant-ID: 4', $headers, true), (bool) array_filter($headers, fn ($h) => stripos($h, 'X-Merchant-ID') === 0)];
+    return str_ends_with($url, '/access-token')
+        ? [200, json_encode(['access_token' => 'ssp_access_x', 'expires_in' => 900, 'sandbox' => false]), '']
+        : [200, json_encode(['data' => ['id' => 'x']]), ''];
+};
+(new Solosmartpay\Client(['client_id' => 'cid_1', 'client_secret' => 'sec', 'private_key' => $private, 'merchant_id' => 4], 'https://pay.example.com/v1', transport: $spy))->getQris('x');
+check('merchant id goes with the token call only', $seen[0][1] === true && $seen[1][2] === false);
+$seen = [];
+(new Solosmartpay\Client(['client_id' => 'cid_1', 'client_secret' => 'sec', 'private_key' => $private], 'https://pay.example.com/v1', transport: $spy))->getQris('x');
+check('no merchant id header when not given', $seen[0][2] === false);
+
 exit($fail ? 1 : 0);

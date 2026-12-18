@@ -102,6 +102,9 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "solosmartpay-go/"+Version)
+	if c.merchantID != "" {
+		req.Header.Set("X-Merchant-ID", c.merchantID)
+	}
 	if err := s.sign(req, payload, ""); err != nil {
 		return "", err
 	}

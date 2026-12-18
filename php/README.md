@@ -17,6 +17,7 @@ $ssp = new Solosmartpay\Client([
     'client_id' => getenv('SSP_CLIENT_ID'),
     'client_secret' => getenv('SSP_CLIENT_SECRET'),
     'private_key' => file_get_contents(getenv('SSP_PRIVATE_KEY_PATH')),
+    'merchant_id' => 4,   // optional: your store's Merchant ID; narrows the credential lookup (Node: merchantId, Python: merchant_id, Go: WithMerchantID)
     // Optional but recommended: share the 15 minute token between requests (20 token calls a minute per IP).
     'load' => fn () => Cache::get('ssp-token'),
     'save' => fn (array $token, int $ttl) => Cache::put('ssp-token', $token, $ttl),

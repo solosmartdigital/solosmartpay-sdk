@@ -49,3 +49,17 @@ test('plain http is refused except for localhost', () => {
   assert.doesNotThrow(() => make('http://localhost:8000/v1'));
   assert.doesNotThrow(() => make('http://127.0.0.1:8000/v1'));
 });
+
+test('merchantId is sent with the token exchange only, and only when given', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, merchant: init.headers['X-Merchant-ID'] });
+    return url.endsWith('/access-token') ? new Response(JSON.stringify({ access_token: 'ssp_access_x', expires_in: 900 })) : new Response(JSON.stringify({ data: { id: 'x' } }));
+  };
+  await new Solosmartpay({ clientId: 'cid_1', clientSecret: 'sec', privateKey, merchantId: 4, baseUrl: 'https://pay.example.com/v1/' }).getQris('x');
+  assert.equal(seen[0].merchant, '4');
+  assert.equal(seen[1].merchant, undefined);
+  seen.length = 0;
+  await client().getQris('x');
+  assert.equal(seen[0].merchant, undefined);
+});

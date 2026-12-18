@@ -43,6 +43,7 @@ func (e *Error) Error() string {
 type Client struct {
 	token      string
 	cred       *signedCredential
+	merchantID string
 	baseURL    string
 	httpClient *http.Client
 	maxRetries int
@@ -72,6 +73,9 @@ type Option func(*Client)
 
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.httpClient = h } }
 func WithMaxRetries(n int) Option          { return func(c *Client) { c.maxRetries = n } }
+
+// WithMerchantID narrows a signed credential's lookup to one store (the Merchant ID). Optional; it is not signed.
+func WithMerchantID(id string) Option { return func(c *Client) { c.merchantID = id } }
 
 // New creates a client with the static token of an older store; new stores use NewSigned.
 // baseURL looks like "https://your-domain/v1".

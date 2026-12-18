@@ -373,13 +373,15 @@ class Solosmartpay:
 
     def __init__(self, token: Optional[str] = None, base_url: str = "", timeout: float = 20, max_retries: int = 2,
                  transport: Optional[Transport] = None, client_id: Optional[str] = None,
-                 client_secret: Optional[str] = None, private_key: Optional[str] = None):
+                 client_secret: Optional[str] = None, private_key: Optional[str] = None,
+                 merchant_id: Optional[int] = None):
         signed = bool(client_id or client_secret or private_key)
         if signed and not (client_id and client_secret and private_key):
             raise ValueError("client_id, client_secret, dan private_key wajib diisi bersama.")
         if not signed and (not token or not token.startswith("ssp_")):
             raise ValueError('Isi client_id, client_secret, dan private_key (atau token lama berawalan "ssp_").')
         self._credential = (client_id, client_secret, _load_key(private_key)) if signed else None
+        self._merchant_id = merchant_id  # optional: narrows the credential lookup to one store
         self._access: Optional[Tuple[str, bool, float]] = None
         if not base_url:
             raise ValueError("base_url wajib diisi, contoh https://your-domain/v1")
@@ -430,6 +432,8 @@ class Solosmartpay:
         data = json.dumps({"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}).encode()
         headers = {"Accept": "application/json", "Content-Type": "application/json",
                    "User-Agent": "solosmartpay-python/" + VERSION, **self._sign("POST", url, data, "")}
+        if self._merchant_id:
+            headers["X-Merchant-ID"] = str(int(self._merchant_id))
         try:
             status, raw = self._send("POST", url, headers, data)
         except OSError as e:

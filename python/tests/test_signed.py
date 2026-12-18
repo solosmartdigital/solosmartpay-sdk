@@ -53,6 +53,27 @@ class SignedModeTest(unittest.TestCase):
         ssp.get_qris("x")
         self.assertEqual(2, len(tokens))
 
+    def test_merchant_id_goes_with_the_token_call_only_and_only_when_given(self):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()).decode()
+        seen = []
+
+        def transport(method, url, headers, body):
+            seen.append((url, headers.get("X-Merchant-ID")))
+            if url.endswith("/access-token"):
+                return 200, json.dumps({"access_token": "ssp_access_x", "expires_in": 900}).encode()
+            return 200, json.dumps({"data": {"id": "x"}}).encode()
+
+        Solosmartpay(base_url="https://pay.example.com/v1/", client_id="cid_1", client_secret="sec", private_key=pem,
+                     merchant_id=4, transport=transport).get_qris("x")
+        self.assertEqual("4", seen[0][1])
+        self.assertIsNone(seen[1][1])
+        seen.clear()
+        Solosmartpay(base_url="https://pay.example.com/v1/", client_id="cid_1", client_secret="sec", private_key=pem,
+                     transport=transport).get_qris("x")
+        self.assertIsNone(seen[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()
