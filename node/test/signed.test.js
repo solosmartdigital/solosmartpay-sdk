@@ -39,3 +39,13 @@ test('signed mode signs the exact request, reuses the token and renews it once o
 test('signed mode needs all three values', () => {
   assert.throws(() => new Solosmartpay({ clientId: 'cid_1', baseUrl: 'https://pay.example.com/v1' }), /wajib diisi bersama/);
 });
+
+test('plain http is refused except for localhost', () => {
+  const make = (baseUrl) => new Solosmartpay({ clientId: 'cid_1', clientSecret: 'sec', privateKey, baseUrl });
+  assert.throws(() => make('http://pay.example.com/v1'), /https/);
+  assert.throws(() => make('ftp://pay.example.com/v1'), /https/);
+  assert.throws(() => make('not a url'), /https/);
+  assert.doesNotThrow(() => make('https://pay.example.com/v1'));
+  assert.doesNotThrow(() => make('http://localhost:8000/v1'));
+  assert.doesNotThrow(() => make('http://127.0.0.1:8000/v1'));
+});

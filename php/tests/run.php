@@ -140,5 +140,25 @@ check('tampered body is rejected', throws(fn () => Webhook::parse($body.' ', $si
 $old = (string) (time() - 3600);
 check('old timestamp is rejected', throws(fn () => Webhook::parse($body, 'sha256='.hash_hmac('sha256', $old.'.'.$body, $secret), $old, $secret), 'kedaluwarsa'));
 
+$refused = function (string $url): bool {
+    try {
+        new Client('ssp_'.str_repeat('a', 40), $url);
+    } catch (\InvalidArgumentException $e) {
+        return str_contains($e->getMessage(), 'https');
+    }
+
+    return false;
+};
+check('plain http to a public host is refused', $refused('http://pay.example.com/v1') && $refused('ftp://pay.example.com/v1') && $refused('pay.example.com/v1'));
+$localOk = true;
+foreach (['https://pay.example.com/v1', 'http://localhost:8000/v1', 'http://127.0.0.1:8000/v1'] as $okUrl) {
+    try {
+        new Client('ssp_'.str_repeat('a', 40), $okUrl);
+    } catch (\Throwable $e) {
+        $localOk = false;
+    }
+}
+check('https and local http are accepted', $localOk);
+
 echo $failures === 0 ? "\nAll passed\n" : "\n{$failures} failed\n";
 exit($failures === 0 ? 0 : 1);

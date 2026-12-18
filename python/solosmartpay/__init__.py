@@ -354,6 +354,16 @@ def _load_key(pem: str):
     return load_pem_private_key(pem.encode() if isinstance(pem, str) else pem, password=None)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the signed headers to another address: surface it as an error instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 class Solosmartpay:
     """
     >>> ssp = Solosmartpay(token=os.environ["SOLOSMARTPAY_TOKEN"], base_url="https://your-domain/v1")
@@ -372,6 +382,10 @@ class Solosmartpay:
         self._access: Optional[Tuple[str, bool, float]] = None
         if not base_url:
             raise ValueError("base_url wajib diisi, contoh https://your-domain/v1")
+        parts = urllib.parse.urlsplit(base_url)
+        # Credentials and signatures travel in every request: never over plain http, except to this machine for local dev.
+        if not (parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1"))) or not parts.hostname:
+            raise ValueError("base_url harus memakai https:// (http hanya untuk localhost).")
         self.token = token
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -469,7 +483,7 @@ class Solosmartpay:
             return self._transport(method, url, headers, data)
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _OPENER.open(req, timeout=self.timeout) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()

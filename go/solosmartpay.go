@@ -91,7 +91,16 @@ func newClient(baseURL string, opts []Option) (*Client, error) {
 	if baseURL == "" {
 		return nil, errors.New("solosmartpay: baseURL wajib diisi")
 	}
-	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), httpClient: &http.Client{Timeout: 20 * time.Second}, maxRetries: 2}
+	// Credentials and signatures travel in every request: never over plain http, except to this machine for local dev.
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" || !(u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+		return nil, errors.New("solosmartpay: baseURL harus memakai https:// (http hanya untuk localhost)")
+	}
+	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), maxRetries: 2, httpClient: &http.Client{
+		Timeout: 20 * time.Second,
+		// a redirect would carry the signed headers to another address: hand it back as the response instead
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	for _, o := range opts {
 		o(c)
 	}

@@ -83,6 +83,12 @@ class Client
         } else {
             throw new \InvalidArgumentException('Isi array kredensial (client_id, client_secret, private_key) atau token lama berawalan "ssp_".');
         }
+        $parts = parse_url($baseUrl);
+        // Credentials and signatures travel in every request: never over plain http, except to this machine for local dev.
+        if (! is_array($parts) || empty($parts['host']) || ! (($parts['scheme'] ?? '') === 'https'
+            || (($parts['scheme'] ?? '') === 'http' && in_array($parts['host'], ['localhost', '127.0.0.1', '[::1]'], true)))) {
+            throw new \InvalidArgumentException('baseUrl harus memakai https:// (http hanya untuk localhost).');
+        }
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
         $this->qris = new Qris($this);
@@ -264,6 +270,9 @@ class Client
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_FOLLOWLOCATION => false, // a redirect would carry the signed headers elsewhere
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_POSTFIELDS => $payload,
         ]);

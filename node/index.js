@@ -27,6 +27,12 @@ export class Solosmartpay {
     if (signed && !(clientId && clientSecret && privateKey)) throw new Error('clientId, clientSecret, dan privateKey wajib diisi bersama.');
     if (!signed && (!token || !token.startsWith('ssp_'))) throw new Error('Isi clientId, clientSecret, dan privateKey (atau token lama berawalan "ssp_").');
     if (!baseUrl) throw new Error('baseUrl wajib diisi, contoh https://your-domain/v1');
+    // Credentials and signatures travel in every request: never over plain http, except to this machine for local dev.
+    let url = null;
+    try { url = new URL(baseUrl); } catch { /* rejected below */ }
+    if (!url || !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
+      throw new Error('baseUrl harus memakai https:// (http hanya untuk localhost).');
+    }
     if (typeof window !== 'undefined') console.warn('[solosmartpay] Jangan pakai SDK ini di browser: kredensial akan bocor.');
     this.token = signed ? null : token;
     this.credential = signed ? { clientId, clientSecret, privateKey } : null;
