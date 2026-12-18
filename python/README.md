@@ -8,6 +8,8 @@ pip install solosmartpay
 
 ## Credentials
 
+Client ID is your account ID (shown under the dashboard logo and in Integrasi API), the same for all your stores. Client Secret and the key pair belong to one credential, which belongs to one store (its Merchant ID is shown next to the Client ID).
+
 Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then install `pip install "solosmartpay[signed]"` (adds `cryptography`):
 
 ```python
@@ -33,7 +35,7 @@ try:
     qris = ssp.qris.create(50000, idempotency_key="order-123-create", reference="ORDER-123")   # Qris
     qris = ssp.qris.wait_until_ready(qris)                                                     # polls until checkout is available
 
-    qris.total_amount   # 50127 (amount + unique code)
+    qris.total_amount   # the exact amount to pay (no unique code)
     qris.embed_url      # give this to the browser: openCheckout(embedUrl)
     qris.qris_image     # PNG data URI for a custom UI
     qris.expires_at     # datetime

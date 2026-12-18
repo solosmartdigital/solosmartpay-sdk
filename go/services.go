@@ -10,7 +10,7 @@ import (
 
 // QrisParams are the inputs of QrisService.Create.
 type QrisParams struct {
-	Amount      int64  // Rupiah. 1,000 to 9,999,001; a unique code (1-999) is added.
+	Amount      int64  // Rupiah. 1,000 to 9,999,001.
 	Reference   string // optional order id, max 50 chars
 	RedirectURL string // optional https:// URL
 	// IdempotencyKey is required. The same key with the same body returns the same invoice; a different body is a 409.

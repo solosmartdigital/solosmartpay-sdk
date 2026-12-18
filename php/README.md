@@ -8,6 +8,8 @@ composer require solosmartpay/solosmartpay-php
 
 ## Credentials
 
+Client ID is your account ID (shown under the dashboard logo and in Integrasi API), the same for all your stores. Client Secret and the key pair belong to one credential, which belongs to one store (its Merchant ID is shown next to the Client ID).
+
 Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then:
 
 ```php
@@ -35,7 +37,7 @@ try {
     $qris = $ssp->qris->create(50000, 'order-123-create', 'ORDER-123');   // Models\Qris
     $qris = $ssp->qris->waitUntilReady($qris);                            // polls until checkout is available
 
-    $qris->totalAmount;   // 50127 (amount + unique code)
+    $qris->totalAmount;   // the exact amount to pay (no unique code)
     $qris->embedUrl;      // give this to the browser: openCheckout(embedUrl)
     $qris->qrisImage;     // PNG data URI for a custom UI
     $qris->expiresAt;     // DateTimeImmutable

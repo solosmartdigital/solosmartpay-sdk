@@ -38,6 +38,7 @@ import { readFileSync } from 'node:fs';
 import { Solosmartpay } from '@solosmartpay/node';
 
 // Dashboard > Integrasi API: upload your RSA public key and allow this server's outgoing IP.
+// Client ID is your account ID (shown under the dashboard logo), the same for all your stores; the secret and key belong to one store.
 const ssp = new Solosmartpay({
   clientId: process.env.SSP_CLIENT_ID,
   clientSecret: process.env.SSP_CLIENT_SECRET,
@@ -48,7 +49,7 @@ const ssp = new Solosmartpay({
 let qris = await ssp.qris.create({ amount: 50000, reference: 'ORDER-123', idempotencyKey: 'order-123-create' });
 qris = await ssp.qris.waitUntilReady(qris);   // polls until the checkout is available
 
-qris.totalAmount;   // 50127 (amount + unique code)
+qris.totalAmount;   // the exact amount to pay (no unique code)
 qris.embedUrl;      // give this to the browser
 qris.qrisImage;     // PNG data URI for a custom UI
 qris.expiresAt;     // Date

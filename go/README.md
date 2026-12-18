@@ -14,6 +14,8 @@ The module lives in the `go/` folder of the SDK repo, so versions are tagged `go
 
 ## Credentials
 
+Client ID is your account ID (shown under the dashboard logo and in Integrasi API), the same for all your stores. Client Secret and the key pair belong to one credential, which belongs to one store (its Merchant ID is shown next to the Client ID).
+
 Upload your RSA public key in Dashboard > Integrasi API, allow your server's outgoing IP, then:
 
 ```go
@@ -35,7 +37,7 @@ if errors.As(err, &apiErr) { log.Println(apiErr.Status, apiErr.Message) }
 
 qris, err = ssp.Qris.WaitUntilReady(ctx, qris.ID, nil) // polls until the checkout is available
 
-fmt.Println(qris.TotalAmount) // 50127 (amount + unique code)
+fmt.Println(qris.TotalAmount) // the exact amount to pay (no unique code)
 fmt.Println(*qris.EmbedURL)   // give this to the browser: openCheckout(embedUrl)
 fmt.Println(*qris.QrisImage)  // PNG data URI for a custom UI
 ```
