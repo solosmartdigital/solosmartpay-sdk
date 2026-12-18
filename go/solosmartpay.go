@@ -104,6 +104,12 @@ func newClient(baseURL string, opts []Option) (*Client, error) {
 	for _, o := range opts {
 		o(c)
 	}
+	// A caller-supplied client keeps its own CheckRedirect if it set one; otherwise it gets a copy that refuses.
+	if c.httpClient.CheckRedirect == nil {
+		hc := *c.httpClient
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		c.httpClient = &hc
+	}
 	c.Qris = &QrisService{c}
 	c.Payments = &PaymentsService{c}
 	c.Methods = &MethodsService{c}

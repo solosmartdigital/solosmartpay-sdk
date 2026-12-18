@@ -13,6 +13,7 @@ The flat helpers (create_qris(), get_qris(), ...) still return raw dicts.
 
 from __future__ import annotations
 
+import re
 import base64
 import hashlib
 import hmac
@@ -544,7 +545,7 @@ def verify_webhook(raw_body: Union[bytes, str], signature: str, timestamp: str, 
     if not secret:
         raise SolosmartpayError("Webhook secret kosong.")
     body = raw_body.decode() if isinstance(raw_body, bytes) else raw_body
-    if not str(timestamp).isdigit() or abs(time.time() - int(timestamp)) > tolerance_seconds:
+    if not re.fullmatch(r"[0-9]+", str(timestamp)) or abs(time.time() - int(timestamp)) > tolerance_seconds:
         raise SolosmartpayError("Timestamp webhook tidak valid atau kedaluwarsa (kemungkinan replay).")
     expected = "sha256=" + hmac.new(secret.encode(), ("%s.%s" % (timestamp, body)).encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature or ""):

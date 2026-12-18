@@ -153,6 +153,7 @@ export class Solosmartpay {
         res = await fetch(url, {
           method,
           body: payload,
+          redirect: 'error', // never forward credentials to wherever a redirect points
           signal: AbortSignal.timeout(this.timeoutMs),
           headers: {
             Accept: 'application/json',
